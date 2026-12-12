@@ -965,7 +965,7 @@ namespace TTG_Tools
         private static byte[] OodleDecompressor(byte[] bytes, uint chunkSize)
         {
             long bufSize = bytes.Length;
-            long decBufSize = chunkSize > 0 ? chunkSize : bytes.Length;
+            long decBufSize = chunkSize > 0 ? (long)chunkSize : bytes.Length;
             byte[] retBytes = new byte[decBufSize];
 
             int size = (int)OodleTools.Imports.OodleLZ_Decompress(bytes, bufSize, retBytes, decBufSize, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3); //fuzzSafe
@@ -1095,7 +1095,7 @@ namespace TTG_Tools
 
         //Returns the length of an unencrypted directory table starting at the current position,
         //or -1 when the bytes don't look like one.
-        private long GetPlainTtarchHeaderEnd(BinaryReader br)
+        private static long GetPlainTtarchHeaderEnd(BinaryReader br)
         {
             try
             {
