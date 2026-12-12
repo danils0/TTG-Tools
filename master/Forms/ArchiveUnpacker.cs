@@ -2543,8 +2543,8 @@ namespace TTG_Tools
             SetMaximum(count);
 
             var readers = new Dictionary<ArchiveEntry, BinaryReader>();
+            // Keep duplicate entry names separate within each archive-specific output folder.
             var outputNameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var perArchiveNameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 for (int i = 0; i < count; i++)
@@ -2612,22 +2612,18 @@ namespace TTG_Tools
                             continue;
                         }
 
-                        string relativeOutputName = NormalizeArchiveEntryName(fileName);
+                        // Always keep each archive in its own folder, not only when a filename
+                        // collides with an entry from another opened archive. This preserves the
+                        // source archive grouping needed by workflows such as TTG Mod Creator.
+                        string archiveFolder = GetArchiveOutputFolderName(archive);
+                        string relativeEntryName = NormalizeArchiveEntryName(fileName);
+                        string relativeOutputName = Path.Combine(archiveFolder, relativeEntryName);
                         string collisionKey = relativeOutputName;
-                        int totalNameCount;
-                        if (outputNameCounts.TryGetValue(collisionKey, out totalNameCount))
+                        int sameArchiveNameCount;
+                        if (outputNameCounts.TryGetValue(collisionKey, out sameArchiveNameCount))
                         {
-                            string archiveFolder = GetArchiveOutputFolderName(archive);
-                            string archiveCollisionKey = archive.Path.ToUpperInvariant() + "\0" + collisionKey;
-                            int sameArchiveCount;
-                            perArchiveNameCounts.TryGetValue(archiveCollisionKey, out sameArchiveCount);
-
-                            relativeOutputName = Path.Combine(archiveFolder, relativeOutputName);
-                            if (sameArchiveCount > 0)
-                                relativeOutputName = AddSuffixToArchiveEntryName(relativeOutputName, sameArchiveCount + 1);
-
-                            perArchiveNameCounts[archiveCollisionKey] = sameArchiveCount + 1;
-                            outputNameCounts[collisionKey] = totalNameCount + 1;
+                            relativeOutputName = AddSuffixToArchiveEntryName(relativeOutputName, sameArchiveNameCount + 1);
+                            outputNameCounts[collisionKey] = sameArchiveNameCount + 1;
                         }
                         else
                         {
