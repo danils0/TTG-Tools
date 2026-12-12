@@ -592,7 +592,7 @@ namespace TTG_Tools
             }
         }
 
-        private static bool IsLuaFileName(string name)        private static bool IsLuaFileName(string name)
+        private static bool IsLuaFileName(string name)
         {
             string ext = Methods.GetExtension(name).ToLower();
             return ext == ".lua" || ext == ".lenc";
@@ -895,7 +895,9 @@ namespace TTG_Tools
             }
 
             SyncGameSelection(archive);
-        }        private IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> sortTtarchFiles(IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> files)
+        }
+
+        private IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> sortTtarchFiles(IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> files)
         {
             switch (fileGridSortColumn)
             {
@@ -2440,7 +2442,7 @@ namespace TTG_Tools
                 await OpenArchiveFile(archivePath);
         }
 
-        private async void openToolStripMenuItem_Click        private async void openToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void openToolStripMenuItem_Click(object sender, EventArgs e)
         {
             using (OpenFileDialog ofd = new OpenFileDialog())
             {
@@ -2609,7 +2611,7 @@ namespace TTG_Tools
             await Task.Run(() => UnpackListedFiles(selectedFolder, files, null, decryptLua));
         }
 
-        private void fileFormatsCB_SelectedIndexChanged        private void fileFormatsCB_SelectedIndexChanged(object sender, EventArgs e)
+        private void fileFormatsCB_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (suppressFormatFilterEvent) return;
             applyFilters();
@@ -2634,7 +2636,7 @@ namespace TTG_Tools
             }
         }
 
-        private void useCustomKeyCB_CheckedChanged        private void useCustomKeyCB_CheckedChanged(object sender, EventArgs e)
+        private void useCustomKeyCB_CheckedChanged(object sender, EventArgs e)
         {
             if (suppressCustomKeyEvent) return;
             MainMenu.settings.customKey = useCustomKeyCB.Checked;
@@ -2678,7 +2680,7 @@ namespace TTG_Tools
             await Task.Run(() => UnpackListedFiles(selectedFolder, files, indexes, decryptLua));
         }
 
-        private void searchFilesByNameCB_CheckedChanged        private void searchFilesByNameCB_CheckedChanged(object sender, EventArgs e)
+        private void searchFilesByNameCB_CheckedChanged(object sender, EventArgs e)
         {
             searchBtn.Enabled = searchFilesByNameCB.Checked;
             searchTB.Enabled = searchFilesByNameCB.Checked;
@@ -3116,7 +3118,7 @@ namespace TTG_Tools
             ShowPreviewResult(result, fileName, fileSize);
         }
 
-        private static byte[] ReadPreviewBytes        private static byte[] ReadPreviewBytes(ClassesStructs.TtarchClass arc1, ClassesStructs.TtarchClass.ttarchFiles file1,
+        private static byte[] ReadPreviewBytes(ClassesStructs.TtarchClass arc1, ClassesStructs.TtarchClass.ttarchFiles file1,
             ClassesStructs.Ttarch2Class arc2, ClassesStructs.Ttarch2Class.Ttarch2files file2, byte[] archKey)
         {
             if (arc1 != null)
@@ -3209,7 +3211,7 @@ namespace TTG_Tools
             }
         }
 
-        private void ShowPreviewMessage(string message)        private void ShowPreviewMessage(string message)
+        private void ShowPreviewMessage(string message)
         {
             SwapPreviewImage(null, null);
             HideAudioPlayer();
@@ -3293,7 +3295,7 @@ namespace TTG_Tools
                 .ToArray();
         }
 
-        private void RestoreSelectedFileIndexes        private void RestoreSelectedFileIndexes(int[] indexes)
+        private void RestoreSelectedFileIndexes(int[] indexes)
         {
             if (indexes == null || indexes.Length == 0) return;
 
