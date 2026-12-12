@@ -40,6 +40,7 @@
             this.arcUnpackerBtn = new System.Windows.Forms.Button();
             this.modCreatorBtn = new System.Windows.Forms.Button();
             this.luaEditorBtn = new System.Windows.Forms.Button();
+            this.twduaQuickInstallBtn = new System.Windows.Forms.Button();
             this.SuspendLayout();
             // 
             // autopackerBtn
@@ -130,11 +131,23 @@
             this.luaEditorBtn.UseVisualStyleBackColor = true;
             this.luaEditorBtn.Click += new System.EventHandler(this.OpenLuaEditor_Click);
             //
+            // 
+            // twduaQuickInstallBtn
+            // 
+            this.twduaQuickInstallBtn.Location = new System.Drawing.Point(34, 187);
+            this.twduaQuickInstallBtn.Name = "twduaQuickInstallBtn";
+            this.twduaQuickInstallBtn.Size = new System.Drawing.Size(308, 23);
+            this.twduaQuickInstallBtn.TabIndex = 8;
+            this.twduaQuickInstallBtn.Text = "TWDUA Quick Install";
+            this.twduaQuickInstallBtn.UseVisualStyleBackColor = true;
+            this.twduaQuickInstallBtn.Click += new System.EventHandler(this.twduaQuickInstallBtn_Click);
+            //
             // MainMenu
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(370, 191);
+            this.ClientSize = new System.Drawing.Size(370, 224);
+            this.Controls.Add(this.twduaQuickInstallBtn);
             this.Controls.Add(this.luaEditorBtn);
             this.Controls.Add(this.arcUnpackerBtn);
             this.Controls.Add(this.modCreatorBtn);
@@ -166,5 +179,6 @@
         private System.Windows.Forms.Button arcUnpackerBtn;
         private System.Windows.Forms.Button modCreatorBtn;
         private System.Windows.Forms.Button luaEditorBtn;
+        private System.Windows.Forms.Button twduaQuickInstallBtn;
     }
 }
