@@ -34,6 +34,40 @@ MainMenu.archivePackerBtn = Archive Packer
 MainMenu.arcUnpackerBtn = Archive Unpacker
 MainMenu.modCreatorBtn = Mod Creator
 MainMenu.luaEditorBtn = Lua Editor
+MainMenu.twduaQuickInstallBtn = TWDUA Quick Install
+
+# ===== TWDUA Quick Installer =====
+TwduaQuickInstaller.$this = TWDUA Quick Install
+TwduaQuickInstaller.description = Install a TSV into an existing TWDUA archive. The TSV filename (without extension) must match a LANDb resource in the archive. A backup is created automatically. Close the game first.
+TwduaQuickInstaller.tsvLabel = Translation TSV:
+TwduaQuickInstaller.archiveLabel = Existing TWDUA archive:
+TwduaQuickInstaller.browse = Browse...
+TwduaQuickInstaller.install = Install TSV
+TwduaQuickInstaller.waiting = Select a TSV and a TWDUA archive.
+TwduaQuickInstaller.confirmTitle = Confirm TWDUA update
+TwduaQuickInstaller.confirmText = Make sure the game is closed.\r\nOnly the selected TWDUA archive will be replaced. The matching Lua descriptor and original game archives will remain unchanged.\r\nA backup will be saved next to the selected archive.\r\nContinue?
+TwduaQuickInstaller.successTitle = Translation installed
+TwduaQuickInstaller.successText = The TSV was installed in {0}.\r\nBackup: {1}
+TwduaQuickInstaller.errorTitle = TWDUA quick install failed
+TwduaQuickInstaller.invalidArchive = Select an existing file named WDC_pc_TWDUA_<layout>.ttarch2.
+TwduaQuickInstaller.missingDescriptor = The matching TWDUA descriptor was not found: {0}
+TwduaQuickInstaller.noLandb = No LANDb resource named {0} was found in the selected archive. The TSV filename must match the resource filename (without extension).
+TwduaQuickInstaller.multipleLandb = More than one LANDb resource has the selected TSV filename. The archive was not changed.
+TwduaQuickInstaller.invalidTsv = The TSV must contain rows with 3 or 4 tab-separated columns and a numeric ID in the first column. Invalid row: {0}
+TwduaQuickInstaller.emptyTsv = The TSV file contains no data rows.
+TwduaQuickInstaller.noGameKey = The TTDS encryption key is not available in the current TTG Tools game list.
+TwduaQuickInstaller.noImport = TTG Tools could not import this TSV into the matching LANDb resource: {0}
+TwduaQuickInstaller.noOutputLandb = The imported LANDb file was not created.
+TwduaQuickInstaller.archiveLayout = Only flat TTARCH2 file lists without duplicate filenames can be safely repacked by the current TTG Tools packer. This archive contains paths or duplicate names, so no changes were made.
+TwduaQuickInstaller.backupFailed = Could not write to the selected archive folder. Close the game and run TTG Tools with sufficient permissions. The archive has not been replaced.
+TwduaQuickInstaller.logReading = Reading the selected TWDUA archive...
+TwduaQuickInstaller.logImport = Importing the TSV into the matching LANDb resource...
+TwduaQuickInstaller.logPacking = Rebuilding the TWDUA archive...
+TwduaQuickInstaller.logVerify = Verifying the rebuilt archive...
+TwduaQuickInstaller.logBackup = Creating the backup...
+TwduaQuickInstaller.logReplace = Replacing the selected TWDUA archive...
+TwduaQuickInstaller.logDone = Installation completed successfully.
+
 
 # ===== About =====
 About.$this = About

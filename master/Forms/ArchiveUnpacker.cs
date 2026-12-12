@@ -2266,6 +2266,78 @@ namespace TTG_Tools
             Array.Copy(BitConverter.GetBytes(plain), 0, data, 0, 4);
         }
 
+        public sealed class Ttarch2CliInfo
+        {
+            public bool IsCompressed { get; set; }
+            public bool IsEncrypted { get; set; }
+            // ArchiveUnpacker values: 1 = Deflate/Zlib, 2 = Oodle, -1 = uncompressed.
+            public int CompressionAlgorithm { get; set; }
+            public int Version { get; set; }
+            public int FileCount { get; set; }
+        }
+
+        // Extracts a TTARCH2 archive without opening the WinForms interface.
+        // The returned properties let callers rebuild the archive using its original
+        // compression/encryption mode instead of guessing from a game profile.
+        public static Ttarch2CliInfo ExtractTtarch2Cli(string archivePath, string outputDir, byte[] key)
+        {
+            if (String.IsNullOrEmpty(archivePath) || !File.Exists(archivePath))
+                throw new FileNotFoundException("TTARCH2 archive was not found.", archivePath);
+            if (key == null || key.Length == 0)
+                throw new ArgumentException("An archive key is required.", "key");
+
+            var instance = (ArchiveUnpacker)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(ArchiveUnpacker));
+            instance.ttarch2 = new ClassesStructs.Ttarch2Class();
+            instance.ReadHeaderTtarch2(archivePath, key);
+
+            ClassesStructs.Ttarch2Class archive = instance.ttarch2;
+            if (archive == null || archive.files == null)
+                throw new InvalidDataException("TTARCH2 header could not be read. Check the archive and encryption key.");
+
+            Directory.CreateDirectory(outputDir);
+            string root = Path.GetFullPath(outputDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            using (var fs = OpenArchiveReadStream(archivePath))
+            using (var br = new BinaryReader(fs))
+            {
+                foreach (var entry in archive.files)
+                {
+                    if (String.IsNullOrEmpty(entry.fileName))
+                        throw new InvalidDataException("The archive contains an empty file name.");
+
+                    string relativeName = entry.fileName.Replace('\\', '/');
+                    if (Path.IsPathRooted(relativeName) || relativeName.IndexOf(':') >= 0)
+                        throw new InvalidDataException("The archive contains an unsafe file path: " + entry.fileName);
+
+                    string[] parts = relativeName.Split('/');
+                    if (parts.Any(part => part == ".." || part == "."))
+                        throw new InvalidDataException("The archive contains an unsafe file path: " + entry.fileName);
+
+                    string outputPath = Path.GetFullPath(Path.Combine(outputDir, relativeName.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!outputPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("The archive contains a file path outside the extraction folder.");
+
+                    byte[] data = getTtarch2File(archive, entry, key, br);
+                    if (data == null || data.Length != entry.fileSize)
+                        throw new InvalidDataException("Failed to extract archive entry: " + entry.fileName);
+
+                    string parent = Path.GetDirectoryName(outputPath);
+                    if (!Directory.Exists(parent)) Directory.CreateDirectory(parent);
+                    File.WriteAllBytes(ToLongPath(outputPath), data);
+                }
+            }
+
+            return new Ttarch2CliInfo
+            {
+                IsCompressed = archive.isCompressed,
+                IsEncrypted = archive.isEncrypted,
+                CompressionAlgorithm = archive.compressAlgorithm,
+                Version = archive.version,
+                FileCount = archive.files.Length
+            };
+        }
+
         private static byte[] getTtarch2File(Ttarch2Class ttarch2, Ttarch2Class.Ttarch2files file, byte[] key, BinaryReader br)
         {
             byte[] result = null;

@@ -60,9 +60,13 @@ namespace TTG_Tools
                 rightColumn[i].Width = buttonWidth;
             }
 
+            twduaQuickInstallBtn.Left = left;
+            twduaQuickInstallBtn.Top = Math.Max(187, aboutBtn.Bottom + 14);
+            twduaQuickInstallBtn.Width = right + buttonWidth - left;
+
             ClientSize = new System.Drawing.Size(
                 right + buttonWidth + rightMargin,
-                ClientSize.Height);
+                twduaQuickInstallBtn.Bottom + 14);
         }
 
         private void OpenAutopacker_Form_Click(object sender, EventArgs e)
@@ -458,5 +462,14 @@ namespace TTG_Tools
                 modCreatorForm.Show();
             }
         }
+        private void twduaQuickInstallBtn_Click(object sender, EventArgs e)
+        {
+            if (Application.OpenForms.OfType<TwduaQuickInstaller>().Count() == 0)
+            {
+                Form installer = new TwduaQuickInstaller();
+                installer.Show(this);
+            }
+        }
+
     }
 }
