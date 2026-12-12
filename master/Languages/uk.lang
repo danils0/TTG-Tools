@@ -362,6 +362,7 @@ ArchivePacker.reportPackComplete = Пакування архіву заверш�
 ArchivePacker.reportMetaEncryption = Виявлено файл із меташифруванням. Стиснення вимкнено.
 ArchiveUnpacker.colNo = №
 ArchiveUnpacker.colFileName = Назва файлу
+ArchiveUnpacker.colArchive = Архів
 ArchiveUnpacker.colFileOffset = Зміщення файлу
 ArchiveUnpacker.colFileSize = Розмір файлу
 ArchiveUnpacker.titleLoading = Розпакувальник архівів. Завантаження:
