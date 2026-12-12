@@ -138,3 +138,21 @@ The pilot must prove all of the following:
 8. Package the rebuilt resource into a test mod archive and verify that the generated descriptor references the archive and the intended layout.
 
 Only after this round-trip succeeds should the same workflow be expanded to all archives and connected to the website and one-click build command.
+
+## One-click installation into an existing TWDUA archive
+
+The `feature/twdua-quick-install` branch adds a **TWDUA Quick Install** button to the TTG Tools main menu. It updates one selected archive in the existing TWDUA installation; it does not create a new mod package or replace original Steam archives.
+
+Usage:
+
+1. Select the edited TSV file.
+2. Select the matching `WDC_pc_TWDUA_<layout>.ttarch2` from the TWDUA `Archives` folder.
+3. Keep the TSV basename identical to the LANDb resource basename inside that archive. For example, `ui_menu_russian.tsv` is matched only to `ui_menu_russian.landb`.
+4. Keep the matching `_resdesc_50_TWDUA_<layout>.lua` descriptor next to the archive. The installer checks that it exists but leaves it unchanged.
+5. Close the game and confirm the operation.
+
+The installer extracts the selected archive to a temporary directory, imports the TSV through the existing LANDb worker, rebuilds the TTARCH2 using the compression/encryption flags detected from the source archive, and reopens the rebuilt archive to verify the LANDb hash and the complete entry-name list. Only after these checks pass does it create a timestamped `.backup-YYYYMMDD-HHMMSS` next to the selected archive and replace that TWDUA archive.
+
+The current TTG Tools archive builder stores entries by basename and removes duplicate basenames. To avoid silently changing archive contents, the quick installer refuses archives whose entry list contains directory paths or duplicate names. This is a safe limitation rather than an automatic flattening operation.
+
+The quick installer is a Windows implementation and must be built and tested against a copy of the user's TWDUA archive before being used on the live installation. The existing original game archives and the Lua descriptor are not installation targets.
