@@ -66,6 +66,20 @@ The supplied Ukrainian mod uses the opposite order in its filenames:
 
 Do not assume the names are interchangeable merely because both begin with the expected prefixes. Before the automated build is finalized, inspect one original descriptor and confirm how the game discovers it and which archive filename it references. Then either add a TWDUA-specific naming profile or retain the current Mod Creator convention only after a real in-game test proves it works.
 
+## First supplied export set: ID audit
+
+The first supplied English and official Russian text exports each contain 384 records and 384 unique IDs. Their ID sets match exactly: there are no missing IDs, extra IDs, or duplicate IDs between these two exports.
+
+The English/Russian value comparison is not a reason to delete unchanged rows. In this pair:
+- 229 Russian entries contain Cyrillic text and differ from the English value.
+- 121 values are identical Latin/English strings in both files.
+- 31 values are identical Japanese strings in both files.
+- 3 additional records are language/platform variants that differ in script or formatting.
+
+This confirms that the two text exports can be joined safely by ID. The pasted Ukrainian list provides matching examples for the same ID space, such as 308518913 (New Game / Новая игра / Нова Гра). The complete three-way key-set check still belongs in the pilot validation before web-editor data is generated.
+
+The exported text lists are not a substitute for the original binary resource. A round-trip import still requires the corresponding Russian-slot .landb file and its original resource filename.
+
 ## Matching English, Russian, and Ukrainian text
 
 The first version should use conservative, verifiable matching:
@@ -77,7 +91,7 @@ The first version should use conservative, verifiable matching:
 - Mark missing files, duplicate IDs, differing row counts, and ambiguous matches for review.
 - Keep English and Russian reference text read-only in the web editor. Only Ukrainian text is editable.
 
-For the initial LANDb pilot, use the sequential stringNumber mode with newTxtFormat=false, exportRealID=false, and TSV export enabled. Verify that the English, Russian, and existing Ukrainian versions of the same resource have compatible IDs before expanding to all layouts. If that check fails, stop and investigate the file rather than silently aligning incorrect dialogue.
+For the supplied pilot data, preserve the real anmID mode. IDs such as 308518913 are not sequential stringNumber values: the current parser assigns stringNumber as the one-based record index, while LandbWorker exports anmID when exportRealID or newTxtFormat is enabled. The supplied files are TSV, so the intended Settings configuration is TSV (.tsv) plus Export real ID checked, with New txt format unchecked. Keep that ID mode consistent across English, Russian, and Ukrainian exports. Never switch to sequential stringNumber for these files.
 
 PROP, DLOG, textures, and fonts require their own validation rules; they must not be treated as LANDb rows. The initial text pilot should prioritize LANDb, then add other resource types deliberately.
 
