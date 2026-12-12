@@ -41,6 +41,31 @@ namespace TTG_Tools
 
         private ClassesStructs.TtarchClass ttarch;
         private ClassesStructs.Ttarch2Class ttarch2;
+
+        // A window can hold several archives. Each visible row keeps an explicit reference to
+        // its source archive, so preview/extraction never accidentally reads from another file.
+        private sealed class ArchiveEntry
+        {
+            public string Path;
+            public ClassesStructs.TtarchClass Ttarch;
+            public ClassesStructs.Ttarch2Class Ttarch2;
+            public byte[] Key;
+            public int GameIndex;
+        }
+
+        private sealed class ListedArchiveFile
+        {
+            public ArchiveEntry Archive;
+            public ClassesStructs.TtarchClass.ttarchFiles TtarchFile;
+            public ClassesStructs.Ttarch2Class.Ttarch2files Ttarch2File;
+            public string FileName;
+            public long FileSize;
+            public ulong FileOffset;
+        }
+
+        private readonly List<ArchiveEntry> openedArchives = new List<ArchiveEntry>();
+        private ListedArchiveFile[] shownFiles;
+        private bool syncingArchiveGameSelection;
         private bool decrypt = false;
         private byte[] key = null;
 
@@ -439,28 +464,28 @@ namespace TTG_Tools
         #endregion
 
         private bool _isOpening;
-        private string _pendingOpenPath;
+        private readonly Queue<string> _pendingOpenPaths = new Queue<string>();
 
-        //Drag-and-drop (and the Open menu) can fire a new open while the previous archive is still
-        //loading on a background thread. Serialize the opens so two of them never race on the shared
-        //ttarch/ttarch2 state: while one is loading, a new request just replaces the "pending" path
-        //and the running loop picks it up when it finishes, so the last file dropped always wins.
+        // Serialize archive reads, but preserve every requested path. Dropping several files while
+        // another archive is loading must enqueue them, not replace the previous pending path.
         private async Task OpenArchiveFile(string filePath)
         {
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+
             if (_isOpening)
             {
-                _pendingOpenPath = filePath;
+                _pendingOpenPaths.Enqueue(filePath);
                 return;
             }
 
             _isOpening = true;
             try
             {
-                while (filePath != null)
+                string nextPath = filePath;
+                while (nextPath != null)
                 {
-                    _pendingOpenPath = null;
-                    await OpenArchiveFileCore(filePath);
-                    filePath = _pendingOpenPath;
+                    await OpenArchiveFileCore(nextPath);
+                    nextPath = _pendingOpenPaths.Count > 0 ? _pendingOpenPaths.Dequeue() : null;
                 }
             }
             finally
@@ -474,84 +499,100 @@ namespace TTG_Tools
             try
             {
                 FileInfo fi = new FileInfo(filePath);
+                string fullPath = fi.FullName;
 
-                //Immediate feedback so the title reflects the drop right away, even while it loads.
+                if (openedArchives.Any(a => string.Equals(a.Path, fullPath, StringComparison.OrdinalIgnoreCase)))
+                    return;
+
                 Text = Loc.T("ArchiveUnpacker.titleLoading", "Archive Unpacker. Loading:") + " " + fi.Name;
-
                 ttarch = null;
                 ttarch2 = null;
 
                 if (progressBar1.Value > 0) progressBar1.Value = 0;
 
-                //Auto-detect which game this archive belongs to by finding the key that decrypts it.
-                //Skipped when the user opted for a custom key, so manual choice is always honored.
                 bool gameDetected = false;
                 if (!useCustomKeyCB.Checked)
                 {
-                    int detected = await Task.Run(() => TryDetectGameIndex(fi.FullName));
+                    int detected = await Task.Run(() => TryDetectGameIndex(fullPath));
                     gameDetected = detected >= 0;
 
                     if (detected >= 0 && detected < gameListCB.Items.Count && detected != gameListCB.SelectedIndex)
-                    {
-                        gameListCB.SelectedIndex = detected;
-                    }
+                        SetGameSelectionSilently(detected);
                 }
 
-                byte[] key = MainMenu.gamelist[gameListCB.SelectedIndex].key;
+                int selectedGame = gameListCB.SelectedIndex >= 0 ? gameListCB.SelectedIndex : 0;
+                byte[] archiveKey = (byte[])MainMenu.gamelist[selectedGame].key.Clone();
 
-                switch (fi.Extension.ToLower())
+                switch (fi.Extension.ToLowerInvariant())
                 {
                     case ".ttarch":
                         ttarch = new ClassesStructs.TtarchClass();
-                        await Task.Run(() => ReadHeaderTtarch(fi.FullName, key));
-
-                        if (ttarch != null)
-                        {
-                            fileFormatsCB.Items.Clear();
-
-                            getArchiveInfo();
-                            populateFileFormats(ttarch.fileFormats);
-                            applyFilters();
-                        }
+                        await Task.Run(() => ReadHeaderTtarch(fullPath, archiveKey));
                         break;
 
                     case ".ttarch2":
                     case ".obb":
                         ttarch2 = new ClassesStructs.Ttarch2Class();
-                        await Task.Run(() => ReadHeaderTtarch2(fi.FullName, key));
-
-                        if(ttarch2 != null)
-                        {
-                            fileFormatsCB.Items.Clear();
-
-                            getArchiveInfo();
-                            populateFileFormats(ttarch2.fileFormats);
-                            applyFilters();
-                        }
-
+                        await Task.Run(() => ReadHeaderTtarch2(fullPath, archiveKey));
                         break;
 
                     default:
-                        MessageBox.Show(Loc.T("ArchiveUnpacker.msgUnsupportedFormat", "Unsupported file format. Please choose a .ttarch, .ttarch2 or .obb file."), Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(
+                            Loc.T("ArchiveUnpacker.msgUnsupportedFormat", "Unsupported file format. Please choose a .ttarch, .ttarch2 or .obb file."),
+                            Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                         Text = Loc.T("ArchiveUnpacker.$this", "Archive Unpacker");
                         return;
                 }
 
-                Text = Loc.T("ArchiveUnpacker.titleOpened", "Archive Unpacker. Opened file:") + " " + fi.Name;
+                if (ttarch == null && ttarch2 == null)
+                {
+                    Text = Loc.T("ArchiveUnpacker.$this", "Archive Unpacker");
+                    return;
+                }
 
-                //Unencrypted containers (e.g. The Wolf Among Us .ttarch2) can't be identified from
-                //their header, so the previous profile's game stayed selected and the encrypted Lua
-                //scripts inside wouldn't decrypt. Identify the game from one of those scripts.
-                if (!gameDetected && !useCustomKeyCB.Checked) await DetectGameFromLuaAsync();
+                // Some plain TTARCH2 containers cannot be identified from the header. Check a Lua
+                // entry while this archive is still the temporary active parser state.
+                if (!gameDetected && !useCustomKeyCB.Checked)
+                    await DetectGameFromLuaAsync();
+
+                selectedGame = gameListCB.SelectedIndex >= 0 ? gameListCB.SelectedIndex : selectedGame;
+                archiveKey = (byte[])MainMenu.gamelist[selectedGame].key.Clone();
+
+                var entry = new ArchiveEntry
+                {
+                    Path = fullPath,
+                    Ttarch = ttarch,
+                    Ttarch2 = ttarch2,
+                    Key = archiveKey,
+                    GameIndex = selectedGame
+                };
+
+                openedArchives.Add(entry);
+
+                // The parser fields are temporary. All later UI actions resolve their archive via
+                // the row's ArchiveEntry instead of relying on whichever file was opened last.
+                ttarch = null;
+                ttarch2 = null;
+
+                RefreshAvailableFormats();
+                applyFilters();
+                ShowArchiveInfo(entry);
+
+                Text = Loc.T("ArchiveUnpacker.titleOpened", "Archive Unpacker. Opened file:") + " "
+                    + fi.Name + " (" + openedArchives.Count + ")";
             }
             catch (Exception ex)
             {
+                ttarch = null;
+                ttarch2 = null;
                 Text = Loc.T("ArchiveUnpacker.$this", "Archive Unpacker");
-                MessageBox.Show(Loc.T("ArchiveUnpacker.msgFailedOpen", "Failed to open archive.") + " " + ex.Message, Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(
+                    Loc.T("ArchiveUnpacker.msgFailedOpen", "Failed to open archive.") + " " + ex.Message,
+                    Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        private static bool IsLuaFileName(string name)
+        private static bool IsLuaFileName(string name)        private static bool IsLuaFileName(string name)
         {
             string ext = Methods.GetExtension(name).ToLower();
             return ext == ".lua" || ext == ".lenc";
@@ -637,7 +678,7 @@ namespace TTG_Tools
 
             //Still the same archive? Then switch to the game whose key decrypts its scripts.
             if (game >= 0 && game != gameListCB.SelectedIndex && (arc1 == null || arc1 == ttarch) && (arc2 == null || arc2 == ttarch2))
-                gameListCB.SelectedIndex = game;
+                SetGameSelectionSilently(game);
         }
 
         private void populateFileFormats(List<string> formats)
@@ -697,73 +738,164 @@ namespace TTG_Tools
 
         private bool hasFilteredResults()
         {
-            if (ttarch != null)
-            {
-                return getFilteredTtarchFiles().Length > 0;
-            }
-
-            if (ttarch2 != null)
-            {
-                return getFilteredTtarch2Files().Length > 0;
-            }
-
-            return false;
+            return shownFiles != null && shownFiles.Length > 0;
         }
 
         private void updateExtractionActions(bool hasResults)
         {
-            actionsToolStripMenuItem.Enabled = ttarch != null || ttarch2 != null;
+            actionsToolStripMenuItem.Enabled = openedArchives.Count > 0;
             unpackToolStripMenuItem.Enabled = hasResults;
             unpackSelectedToolStripMenuItem.Enabled = hasResults;
         }
 
-
-        //Filter values (format/searchPattern) may be passed in so that extraction running on a
-        //background thread never touches UI controls (searchTB/fileFormatsCB) directly. When called
-        //from the UI thread the arguments are left null and the current control values are read.
-        private ClassesStructs.TtarchClass.ttarchFiles[] getFilteredTtarchFiles(string format = null, string searchPattern = null)
+        private void RefreshAvailableFormats()
         {
-            var files = ttarch.files.AsEnumerable();
-            if (format == null) format = getSelectedFormat();
+            var formats = new List<string>();
 
-            if (!isAllFilesFormat(format))
+            foreach (ArchiveEntry archive in openedArchives)
             {
-                files = files.Where(x => Methods.GetExtension(x.fileName).ToLower() == format.ToLower());
+                IEnumerable<string> source = archive.Ttarch != null
+                    ? archive.Ttarch.fileFormats
+                    : archive.Ttarch2 != null ? archive.Ttarch2.fileFormats : null;
+
+                if (source == null) continue;
+                foreach (string format in source)
+                {
+                    if (!string.IsNullOrWhiteSpace(format)
+                        && !formats.Contains(format, StringComparer.OrdinalIgnoreCase))
+                        formats.Add(format);
+                }
             }
 
-            if (searchPattern == null && isSearchEnabled())
-                searchPattern = searchTB.Text.ToLower();
-
-            if (!string.IsNullOrEmpty(searchPattern))
-            {
-                files = files.Where(x => x.fileName.ToLower().Contains(searchPattern));
-            }
-
-            return sortTtarchFiles(files).ToArray();
+            populateFileFormats(formats);
         }
 
-        private ClassesStructs.Ttarch2Class.Ttarch2files[] getFilteredTtarch2Files(string format = null, string searchPattern = null)
+        private ListedArchiveFile[] getFilteredArchiveFiles(string format = null, string searchPattern = null)
         {
-            var files = ttarch2.files.AsEnumerable();
             if (format == null) format = getSelectedFormat();
 
-            if (!isAllFilesFormat(format))
-            {
-                files = files.Where(x => Methods.GetExtension(x.fileName).ToLower() == format.ToLower());
-            }
-
             if (searchPattern == null && isSearchEnabled())
-                searchPattern = searchTB.Text.ToLower();
+                searchPattern = searchTB.Text.ToLowerInvariant();
 
-            if (!string.IsNullOrEmpty(searchPattern))
+            var rows = new List<ListedArchiveFile>();
+
+            foreach (ArchiveEntry archive in openedArchives)
             {
-                files = files.Where(x => x.fileName.ToLower().Contains(searchPattern));
+                if (archive.Ttarch != null && archive.Ttarch.files != null)
+                {
+                    foreach (var file in archive.Ttarch.files)
+                    {
+                        if (!isAllFilesFormat(format)
+                            && !string.Equals(Methods.GetExtension(file.fileName), format, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (!string.IsNullOrEmpty(searchPattern)
+                            && (file.fileName == null || !file.fileName.ToLowerInvariant().Contains(searchPattern)))
+                            continue;
+
+                        rows.Add(new ListedArchiveFile
+                        {
+                            Archive = archive,
+                            TtarchFile = file,
+                            FileName = file.fileName,
+                            FileSize = file.fileSize,
+                            FileOffset = file.fileOffset
+                        });
+                    }
+                }
+                else if (archive.Ttarch2 != null && archive.Ttarch2.files != null)
+                {
+                    foreach (var file in archive.Ttarch2.files)
+                    {
+                        if (!isAllFilesFormat(format)
+                            && !string.Equals(Methods.GetExtension(file.fileName), format, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (!string.IsNullOrEmpty(searchPattern)
+                            && (file.fileName == null || !file.fileName.ToLowerInvariant().Contains(searchPattern)))
+                            continue;
+
+                        rows.Add(new ListedArchiveFile
+                        {
+                            Archive = archive,
+                            Ttarch2File = file,
+                            FileName = file.fileName,
+                            FileSize = file.fileSize,
+                            FileOffset = file.fileOffset
+                        });
+                    }
+                }
             }
 
-            return sortTtarch2Files(files).ToArray();
+            IEnumerable<ListedArchiveFile> sorted = rows;
+            switch (fileGridSortColumn)
+            {
+                case 1:
+                    sorted = fileGridSortAscending
+                        ? sorted.OrderBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase)
+                        : sorted.OrderByDescending(x => x.FileName, StringComparer.CurrentCultureIgnoreCase);
+                    break;
+                case 2:
+                    sorted = fileGridSortAscending
+                        ? sorted.OrderBy(x => Methods.GetExtension(x.FileName), StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase)
+                        : sorted.OrderByDescending(x => Methods.GetExtension(x.FileName), StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase);
+                    break;
+                case 3:
+                    sorted = fileGridSortAscending
+                        ? sorted.OrderBy(x => x.FileSize).ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase)
+                        : sorted.OrderByDescending(x => x.FileSize).ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase);
+                    break;
+                case 4:
+                    sorted = fileGridSortAscending
+                        ? sorted.OrderBy(x => x.FileOffset).ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase)
+                        : sorted.OrderByDescending(x => x.FileOffset).ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase);
+                    break;
+                case 5:
+                    sorted = fileGridSortAscending
+                        ? sorted.OrderBy(x => Path.GetFileName(x.Archive.Path), StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase)
+                        : sorted.OrderByDescending(x => Path.GetFileName(x.Archive.Path), StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(x => x.FileName, StringComparer.CurrentCultureIgnoreCase);
+                    break;
+            }
+
+            return sorted.ToArray();
         }
 
-        private IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> sortTtarchFiles(IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> files)
+        private void SetGameSelectionSilently(int gameIndex)
+        {
+            if (gameIndex < 0 || gameIndex >= gameListCB.Items.Count || gameListCB.SelectedIndex == gameIndex) return;
+            syncingArchiveGameSelection = true;
+            try { gameListCB.SelectedIndex = gameIndex; }
+            finally { syncingArchiveGameSelection = false; }
+        }
+
+        private void SyncGameSelection(ArchiveEntry archive)
+        {
+            if (archive != null)
+                SetGameSelectionSilently(archive.GameIndex);
+        }
+
+        private void ShowArchiveInfo(ArchiveEntry archive)
+        {
+            if (archive == null) return;
+
+            ClassesStructs.TtarchClass previousTtarch = ttarch;
+            ClassesStructs.Ttarch2Class previousTtarch2 = ttarch2;
+            try
+            {
+                ttarch = archive.Ttarch;
+                ttarch2 = archive.Ttarch2;
+                getArchiveInfo();
+            }
+            finally
+            {
+                ttarch = previousTtarch;
+                ttarch2 = previousTtarch2;
+            }
+
+            SyncGameSelection(archive);
+        }        private IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> sortTtarchFiles(IEnumerable<ClassesStructs.TtarchClass.ttarchFiles> files)
         {
             switch (fileGridSortColumn)
             {
@@ -799,25 +931,15 @@ namespace TTG_Tools
 
         private void applyFilters()
         {
-            if (ttarch != null)
-            {
-                var filteredFiles = getFilteredTtarchFiles();
-                loadTtarchData(filteredFiles);
-                updateExtractionActions(filteredFiles.Length > 0);
-            }
-            else if (ttarch2 != null)
-            {
-                var filteredFiles = getFilteredTtarch2Files();
-                loadTtarch2Data(filteredFiles);
-                updateExtractionActions(filteredFiles.Length > 0);
-            }
-            else
-            {
-                updateExtractionActions(false);
-            }
+            var filteredFiles = getFilteredArchiveFiles();
+            loadUnifiedData(filteredFiles);
+            updateExtractionActions(filteredFiles.Length > 0);
+
+            if (filesDataGridView.SelectedRows.Count == 0 && openedArchives.Count == 0)
+                ShowPreviewMessage("");
         }
 
-        private void exitToolStripMenuItem_Click(object sender, EventArgs e)
+        private void exitToolStripMenuItem_Click        private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Close();
         }
@@ -1769,6 +1891,7 @@ namespace TTG_Tools
             filesDataGridView[2, 0].Value = "-";
             filesDataGridView[3, 0].Value = "-";
             filesDataGridView[4, 0].Value = "-";
+            filesDataGridView[5, 0].Value = "-";
 
             configureFileGridColumns();
             filesDataGridView.ClearSelection();
@@ -1776,27 +1899,30 @@ namespace TTG_Tools
 
         private void setupFileGridColumns()
         {
-            filesDataGridView.ColumnCount = 5;
+            filesDataGridView.ColumnCount = 6;
 
             filesDataGridView.Columns[0].HeaderText = Loc.T("ArchiveUnpacker.colNo", "No.");
             filesDataGridView.Columns[1].HeaderText = Loc.T("ArchiveUnpacker.colFileName", "File name");
             filesDataGridView.Columns[2].HeaderText = Loc.T("ArchiveUnpacker.colFileType", "Type");
             filesDataGridView.Columns[3].HeaderText = Loc.T("ArchiveUnpacker.colFileSize", "File size");
             filesDataGridView.Columns[4].HeaderText = Loc.T("ArchiveUnpacker.colFileOffset", "File offset");
+            filesDataGridView.Columns[5].HeaderText = Loc.T("ArchiveUnpacker.colArchive", "Archive");
         }
 
-        private void fillFileGridRow(int row, string fileName, long fileSize, ulong fileOffset)
+        private void fillFileGridRow(int row, string fileName, long fileSize, ulong fileOffset, string archiveName = "")
         {
             filesDataGridView[0, row].Value = Convert.ToString(row + 1);
             filesDataGridView[1, row].Value = fileName;
-            filesDataGridView[2, row].Value = Methods.GetExtension(fileName).ToLower();
+            filesDataGridView[2, row].Value = Methods.GetExtension(fileName).ToLowerInvariant();
             filesDataGridView[3, row].Value = Convert.ToString(fileSize);
             filesDataGridView[4, row].Value = Convert.ToString(fileOffset);
+            if (filesDataGridView.Columns.Count > 5)
+                filesDataGridView[5, row].Value = archiveName;
         }
 
         private void configureFileGridColumns()
         {
-            if (filesDataGridView.Columns.Count < 5) return;
+            if (filesDataGridView.Columns.Count < 6) return;
 
             filesDataGridView.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
             filesDataGridView.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
@@ -1810,6 +1936,7 @@ namespace TTG_Tools
             DataGridViewColumn type = filesDataGridView.Columns[2];
             DataGridViewColumn size = filesDataGridView.Columns[3];
             DataGridViewColumn offset = filesDataGridView.Columns[4];
+            DataGridViewColumn archive = filesDataGridView.Columns[5];
 
             foreach (DataGridViewColumn col in filesDataGridView.Columns)
             {
@@ -1840,6 +1967,10 @@ namespace TTG_Tools
             offset.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
             offset.Visible = false;
 
+            archive.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            archive.MinimumWidth = 130;
+            archive.Width = 190;
+
             name.MinimumWidth = 200;
             name.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             name.FillWeight = 100;
@@ -1852,21 +1983,24 @@ namespace TTG_Tools
             int width = TextRenderer.MeasureText(Loc.T("ArchiveUnpacker.colFileType", "Type"), filesDataGridView.Font).Width + 28;
             HashSet<string> types = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
 
-            if (shownTtarchFiles != null)
+            if (shownFiles != null)
+            {
+                foreach (ListedArchiveFile file in shownFiles)
+                    types.Add(Methods.GetExtension(file.FileName).ToLowerInvariant());
+            }
+            else if (shownTtarchFiles != null)
             {
                 for (int i = 0; i < shownTtarchFiles.Length; i++)
-                    types.Add(Methods.GetExtension(shownTtarchFiles[i].fileName).ToLower());
+                    types.Add(Methods.GetExtension(shownTtarchFiles[i].fileName).ToLowerInvariant());
             }
             else if (shownTtarch2Files != null)
             {
                 for (int i = 0; i < shownTtarch2Files.Length; i++)
-                    types.Add(Methods.GetExtension(shownTtarch2Files[i].fileName).ToLower());
+                    types.Add(Methods.GetExtension(shownTtarch2Files[i].fileName).ToLowerInvariant());
             }
 
             foreach (string type in types)
-            {
                 width = Math.Max(width, TextRenderer.MeasureText(type, filesDataGridView.Font).Width + 28);
-            }
 
             return Math.Min(220, Math.Max(70, width));
         }
@@ -1888,7 +2022,7 @@ namespace TTG_Tools
 
         private void filesDataGridView_ColumnHeaderMouseClick(object sender, DataGridViewCellMouseEventArgs e)
         {
-            if (e.ColumnIndex <= 0 || e.ColumnIndex > 4) return;
+            if (e.ColumnIndex <= 0 || e.ColumnIndex > 5) return;
 
             if (fileGridSortColumn == e.ColumnIndex)
             {
@@ -2245,6 +2379,48 @@ namespace TTG_Tools
             }
         }
 
+        private void loadUnifiedData(ListedArchiveFile[] files)
+        {
+            fillingFileGrid = true;
+            previewSeq++;
+            filesDataGridView.SuspendLayout();
+
+            try
+            {
+                shownFiles = files ?? new ListedArchiveFile[0];
+                shownTtarchFiles = null;
+                shownTtarch2Files = null;
+
+                setupFileGridColumns();
+                filesDataGridView.RowCount = Math.Max(1, shownFiles.Length);
+
+                if (shownFiles.Length == 0)
+                {
+                    showNoResultsMessage();
+                    ShowPreviewMessage(openedArchives.Count > 0
+                        ? Loc.T("ArchiveUnpacker.noResultsFound", "No results found.")
+                        : "");
+                    return;
+                }
+
+                for (int i = 0; i < shownFiles.Length; i++)
+                {
+                    ListedArchiveFile item = shownFiles[i];
+                    fillFileGridRow(i, item.FileName, item.FileSize, item.FileOffset,
+                        Path.GetFileName(item.Archive.Path));
+                }
+
+                configureFileGridColumns();
+                filesDataGridView.ClearSelection();
+                ShowPreviewMessage(Loc.T("ArchiveUnpacker.previewSelectFile", "Select a file to preview it."));
+            }
+            finally
+            {
+                filesDataGridView.ResumeLayout();
+                fillingFileGrid = false;
+            }
+        }
+
         private async Task OpenArchiveFiles(string[] filePaths)
         {
             if (filePaths == null || filePaths.Length == 0) return;
@@ -2259,21 +2435,12 @@ namespace TTG_Tools
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (archivePaths.Count == 0) return;
-
-            // Reuse this window for the first archive. Every additional archive gets its own
-            // window so its file list, preview, filters and encryption key remain independent.
-            await OpenArchiveFile(archivePaths[0]);
-
-            for (int i = 1; i < archivePaths.Count; i++)
-            {
-                ArchiveUnpacker window = new ArchiveUnpacker();
-                window.Show();
-                await window.OpenArchiveFile(archivePaths[i]);
-            }
+            // Every selected/dropped archive is appended to this form's single shared list.
+            foreach (string archivePath in archivePaths)
+                await OpenArchiveFile(archivePath);
         }
 
-        private async void openToolStripMenuItem_Click(object sender, EventArgs e)
+        private async void openToolStripMenuItem_Click        private async void openToolStripMenuItem_Click(object sender, EventArgs e)
         {
             using (OpenFileDialog ofd = new OpenFileDialog())
             {
@@ -2311,6 +2478,9 @@ namespace TTG_Tools
             searchBtn.Enabled = searchFilesByNameCB.Checked;
 
             updateExtractionActions(false);
+            shownFiles = new ListedArchiveFile[0];
+            setupFileGridColumns();
+            showNoResultsMessage();
             }
             finally
             {
@@ -2318,45 +2488,128 @@ namespace TTG_Tools
             }
         }
 
-        private async void unpackToolStripMenuItem_Click(object sender, EventArgs e)
+        private void UnpackListedFiles(string folderPath, ListedArchiveFile[] files, int[] indexes, bool decryptLua)
         {
-            decrypt = decryptLuaCB.Checked;
-            key = MainMenu.gamelist[gameListCB.SelectedIndex].key;
-            //Capture filter values on the UI thread so background extraction never touches UI controls.
-            string format = getSelectedFormat();
-            string searchPattern = isSearchEnabled() ? searchTB.Text.ToLower() : null;
+            List<string> failedFiles = new List<string>();
+            int count = indexes != null ? indexes.Length : files.Length;
 
-            if (!hasFilteredResults())
+            SetMinimum(0);
+            SetMaximum(count);
+
+            var readers = new Dictionary<ArchiveEntry, BinaryReader>();
+            try
             {
-                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNoFilesToExtract", "No files found to extract."), Loc.T("ArchiveUnpacker.titleNoResults", "No results"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            if (ttarch != null)
-            {
-                string selectedFolder = SelectFolder();
-
-                if (!string.IsNullOrEmpty(selectedFolder))
+                for (int i = 0; i < count; i++)
                 {
-                    await Task.Run(() => UnpackTtarch(selectedFolder, format, searchPattern));
+                    int index = indexes != null ? indexes[i] : i;
+                    if (index < 0 || index >= files.Length) continue;
+
+                    ListedArchiveFile item = files[index];
+                    ArchiveEntry archive = item.Archive;
+                    string fileName = item.FileName;
+
+                    try
+                    {
+                        BinaryReader br;
+                        if (!readers.TryGetValue(archive, out br))
+                        {
+                            string archivePath = archive.Ttarch != null
+                                ? archive.Ttarch.filePath
+                                : archive.Ttarch2.fileName;
+                            br = new BinaryReader(OpenArchiveReadStream(archivePath));
+                            readers.Add(archive, br);
+                        }
+
+                        byte[] bytes;
+                        if (archive.Ttarch != null)
+                        {
+                            bytes = getTtarchFile(archive.Ttarch, item.TtarchFile, archive.Key,
+                                archive.Ttarch.chunkSize * 1024, br);
+
+                            if (bytes != null && decryptLua && fileName.EndsWith(".lenc", StringComparison.OrdinalIgnoreCase))
+                            {
+                                fileName = fileName.Substring(0, fileName.Length - 4) + "lua";
+                                bytes = Methods.decryptLua(bytes, archive.Key, archive.Ttarch.version);
+                            }
+                        }
+                        else
+                        {
+                            bytes = getTtarch2File(archive.Ttarch2, item.Ttarch2File, archive.Key, br);
+
+                            if (bytes != null && decryptLua
+                                && (fileName.EndsWith(".lenc", StringComparison.OrdinalIgnoreCase)
+                                    || fileName.EndsWith(".lua", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                if (fileName.EndsWith(".lenc", StringComparison.OrdinalIgnoreCase))
+                                    fileName = fileName.Substring(0, fileName.Length - 4) + "lua";
+                                bytes = Methods.decryptLua(bytes, archive.Key, 7);
+                            }
+                        }
+
+                        if (bytes == null)
+                        {
+                            failedFiles.Add(fileName + " [" + Path.GetFileName(archive.Path) + "]");
+                            Progress(i + 1);
+                            continue;
+                        }
+
+                        string outPath = Path.Combine(folderPath, fileName);
+                        string outDir = Path.GetDirectoryName(outPath);
+                        if (!string.IsNullOrEmpty(outDir) && !Directory.Exists(ToLongPath(outDir)))
+                            Directory.CreateDirectory(ToLongPath(outDir));
+
+                        File.WriteAllBytes(ToLongPath(outPath), bytes);
+                    }
+                    catch (Exception ex)
+                    {
+                        failedFiles.Add(fileName + " [" + Path.GetFileName(archive.Path) + "] ("
+                            + ex.GetType().Name + ": " + ex.Message + ")");
+                    }
+
+                    Progress(i + 1);
                 }
             }
-            else if(ttarch2 != null)
+            finally
             {
-                string selectedFolder = SelectFolder();
-
-                if (!string.IsNullOrEmpty(selectedFolder))
-                {
-                    await Task.Run(() => UnpackTtarch2(selectedFolder, format, searchPattern));
-                }
+                foreach (BinaryReader reader in readers.Values)
+                    reader.Dispose();
             }
-            else
+
+            if (failedFiles.Count > 0)
             {
-                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNothingToExtract", "Nothing to extract. Please open ttarch/ttarch2/obb file and then extract."), Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                try
+                {
+                    string logPath = Path.Combine(folderPath, "_unpack_errors.log");
+                    File.WriteAllText(ToLongPath(logPath), string.Join(Environment.NewLine, failedFiles));
+                }
+                catch { }
+
+                ShowArchiveMessage(
+                    Loc.T("ArchiveUnpacker.msgFailedExtractList", "The following files could not be extracted:")
+                        + "\n\n" + string.Join("\n", failedFiles),
+                    Loc.T("ArchiveUnpacker.titleFilesNotExtracted", "Files not extracted"),
+                    MessageBoxIcon.Warning);
             }
         }
 
-        private void fileFormatsCB_SelectedIndexChanged(object sender, EventArgs e)
+        private async void unpackToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (!hasFilteredResults())
+            {
+                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNoFilesToExtract", "No files found to extract."),
+                    Loc.T("ArchiveUnpacker.titleNoResults", "No results"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string selectedFolder = SelectFolder();
+            if (string.IsNullOrEmpty(selectedFolder)) return;
+
+            ListedArchiveFile[] files = shownFiles.ToArray();
+            bool decryptLua = decryptLuaCB.Checked;
+            await Task.Run(() => UnpackListedFiles(selectedFolder, files, null, decryptLua));
+        }
+
+        private void fileFormatsCB_SelectedIndexChanged        private void fileFormatsCB_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (suppressFormatFilterEvent) return;
             applyFilters();
@@ -2364,13 +2617,24 @@ namespace TTG_Tools
 
         private void gameListCB_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (loadingSettings) return;
+            if (loadingSettings || syncingArchiveGameSelection) return;
             MainMenu.settings.encKeyIndex = gameListCB.SelectedIndex;
-
             Settings.SaveConfig(MainMenu.settings);
+
+            // A manual key change applies to the source archive of the currently selected row.
+            if (shownFiles != null && filesDataGridView.SelectedRows.Count > 0
+                && filesDataGridView.SelectedRows[0].Index >= 0
+                && filesDataGridView.SelectedRows[0].Index < shownFiles.Length
+                && gameListCB.SelectedIndex >= 0)
+            {
+                ArchiveEntry archive = shownFiles[filesDataGridView.SelectedRows[0].Index].Archive;
+                archive.GameIndex = gameListCB.SelectedIndex;
+                archive.Key = (byte[])MainMenu.gamelist[archive.GameIndex].key.Clone();
+                UpdatePreview();
+            }
         }
 
-        private void useCustomKeyCB_CheckedChanged(object sender, EventArgs e)
+        private void useCustomKeyCB_CheckedChanged        private void useCustomKeyCB_CheckedChanged(object sender, EventArgs e)
         {
             if (suppressCustomKeyEvent) return;
             MainMenu.settings.customKey = useCustomKeyCB.Checked;
@@ -2384,51 +2648,37 @@ namespace TTG_Tools
         {
             if (!hasFilteredResults())
             {
-                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNoFilesToExtract", "No files found to extract."), Loc.T("ArchiveUnpacker.titleNoResults", "No results"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNoFilesToExtract", "No files found to extract."),
+                    Loc.T("ArchiveUnpacker.titleNoResults", "No results"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            if (filesDataGridView.SelectedRows.Count > 0)
+            if (filesDataGridView.SelectedRows.Count == 0)
             {
-                key = MainMenu.gamelist[gameListCB.SelectedIndex].key;
-                decrypt = decryptLuaCB.Checked;
-
-                //Capture filter values on the UI thread so background extraction never touches UI controls.
-                string format = getSelectedFormat();
-                string searchPattern = isSearchEnabled() ? searchTB.Text.ToLower() : null;
-                int[] indexes = GetSelectedFileIndexes();
-
-                if (indexes.Length == 0)
-                {
-                    MessageBox.Show(Loc.T("ArchiveUnpacker.msgSelectValidFiles", "Please select valid files from list first."), Loc.T("ArchiveUnpacker.titleNoSelection", "No selected files from list"), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                if(ttarch != null)
-                {
-                    string selectedFolder = SelectFolder();
-
-                    if (!string.IsNullOrEmpty(selectedFolder))
-                    {
-                        await Task.Run(() => UnpackTtarch(selectedFolder, format, searchPattern, indexes));
-                    }
-                }
-                else if(ttarch2 != null)
-                {
-                    string selectedFolder = SelectFolder();
-
-                    if (!string.IsNullOrEmpty(selectedFolder))
-                    {
-                        await Task.Run(() => UnpackTtarch2(selectedFolder, format, searchPattern, indexes));
-                    }
-                }
+                MessageBox.Show(Loc.T("ArchiveUnpacker.msgSelectFiles", "Please select files from list first."),
+                    Loc.T("ArchiveUnpacker.titleNoSelection", "No selected files from list"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
-            else
+
+            int[] indexes = GetSelectedFileIndexes();
+            if (indexes.Length == 0)
             {
-                MessageBox.Show(Loc.T("ArchiveUnpacker.msgSelectFiles", "Please select files from list first."), Loc.T("ArchiveUnpacker.titleNoSelection", "No selected files from list"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(Loc.T("ArchiveUnpacker.msgSelectValidFiles", "Please select valid files from list first."),
+                    Loc.T("ArchiveUnpacker.titleNoSelection", "No selected files from list"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
+
+            string selectedFolder = SelectFolder();
+            if (string.IsNullOrEmpty(selectedFolder)) return;
+
+            ListedArchiveFile[] files = shownFiles.ToArray();
+            bool decryptLua = decryptLuaCB.Checked;
+            await Task.Run(() => UnpackListedFiles(selectedFolder, files, indexes, decryptLua));
         }
 
-        private void searchFilesByNameCB_CheckedChanged(object sender, EventArgs e)
+        private void searchFilesByNameCB_CheckedChanged        private void searchFilesByNameCB_CheckedChanged(object sender, EventArgs e)
         {
             searchBtn.Enabled = searchFilesByNameCB.Checked;
             searchTB.Enabled = searchFilesByNameCB.Checked;
@@ -2437,9 +2687,10 @@ namespace TTG_Tools
 
         private void searchBtn_Click(object sender, EventArgs e)
         {
-            if((ttarch == null) && (ttarch2 == null))
+            if (openedArchives.Count == 0)
             {
-                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNothingToSearch", "Nothing to search."), Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(Loc.T("ArchiveUnpacker.msgNothingToSearch", "Nothing to search."),
+                    Loc.T("Common.error", "Error"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             else
             {
@@ -2457,21 +2708,20 @@ namespace TTG_Tools
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                if (files != null && files.Length > 0)
+                bool hasArchive = files != null && files.Any(path =>
                 {
-                    string ext = Path.GetExtension(files[0]).ToLower();
-                    if (ext == ".ttarch" || ext == ".ttarch2" || ext == ".obb")
-                    {
-                        e.Effect = DragDropEffects.Copy;
-                        return;
-                    }
-                }
+                    string ext = Path.GetExtension(path).ToLowerInvariant();
+                    return ext == ".ttarch" || ext == ".ttarch2" || ext == ".obb";
+                });
+
+                e.Effect = hasArchive ? DragDropEffects.Copy : DragDropEffects.None;
+                return;
             }
 
             e.Effect = DragDropEffects.None;
         }
 
-        //Only the form itself was a drop target. OLE hands a drop on a plain child window to the
+        //Only the form itself was a drop target.        //Only the form itself was a drop target. OLE hands a drop on a plain child window to the
         //nearest registered ancestor (the form), but the RichTextBox text preview registers its
         //own OLE target and swallowed a .ttarch dropped on it, so "sometimes it doesn't open".
         //Route its drops to the same handlers. Other children must NOT get AllowDrop: registering
@@ -2556,22 +2806,17 @@ namespace TTG_Tools
         private async Task BeginSelectedFilesDragAsync(int[] indexes = null)
         {
             if (indexes == null) indexes = GetSelectedFileIndexes();
-            if (indexes.Length == 0 || (ttarch == null && ttarch2 == null)) return;
+            if (shownFiles == null || indexes.Length == 0) return;
 
-            var arc1 = ttarch;
-            var arc2 = ttarch2;
-            var selected1 = arc1 != null && shownTtarchFiles != null
-                ? indexes.Where(i => i >= 0 && i < shownTtarchFiles.Length).Select(i => shownTtarchFiles[i]).ToArray()
-                : null;
-            var selected2 = arc2 != null && shownTtarch2Files != null
-                ? indexes.Where(i => i >= 0 && i < shownTtarch2Files.Length).Select(i => shownTtarch2Files[i]).ToArray()
-                : null;
+            ListedArchiveFile[] selected = indexes
+                .Where(i => i >= 0 && i < shownFiles.Length)
+                .Select(i => shownFiles[i])
+                .ToArray();
 
-            if ((selected1 == null || selected1.Length == 0) && (selected2 == null || selected2.Length == 0)) return;
+            if (selected.Length == 0) return;
 
-            byte[] archiveKey = (byte[])MainMenu.gamelist[gameListCB.SelectedIndex].key.Clone();
             bool decryptLua = decryptLuaCB.Checked;
-            string tempRoot = Path.Combine(DragTempRoot, Guid.NewGuid().ToString("N"));
+            string tempRoot = Path.Combine(Path.GetTempPath(), "TTGTools_DragOut", Guid.NewGuid().ToString("N"));
 
             preparingFileDrag = true;
             UseWaitCursor = true;
@@ -2580,9 +2825,35 @@ namespace TTG_Tools
             try
             {
                 Directory.CreateDirectory(tempRoot);
-                extraction = await Task.Run(() => arc1 != null
-                    ? ExtractTtarchFilesForDrag(arc1, selected1, archiveKey, decryptLua, tempRoot)
-                    : ExtractTtarch2FilesForDrag(arc2, selected2, archiveKey, decryptLua, tempRoot));
+                extraction = await Task.Run(() =>
+                {
+                    var combined = new DragExtractionResult();
+
+                    foreach (var group in selected.GroupBy(x => x.Archive))
+                    {
+                        ArchiveEntry archive = group.Key;
+                        ListedArchiveFile[] groupFiles = group.ToArray();
+                        DragExtractionResult part;
+
+                        if (archive.Ttarch != null)
+                        {
+                            var archiveFiles = groupFiles.Select(x => x.TtarchFile).ToArray();
+                            part = ExtractTtarchFilesForDrag(archive.Ttarch, archiveFiles,
+                                (byte[])archive.Key.Clone(), decryptLua, tempRoot);
+                        }
+                        else
+                        {
+                            var archiveFiles = groupFiles.Select(x => x.Ttarch2File).ToArray();
+                            part = ExtractTtarch2FilesForDrag(archive.Ttarch2, archiveFiles,
+                                (byte[])archive.Key.Clone(), decryptLua, tempRoot);
+                        }
+
+                        combined.Files.AddRange(part.Files);
+                        combined.Errors.AddRange(part.Errors);
+                    }
+
+                    return combined;
+                });
             }
             catch (Exception ex)
             {
@@ -2617,7 +2888,7 @@ namespace TTG_Tools
             }
         }
 
-        private DragExtractionResult ExtractTtarchFilesForDrag(
+        private DragExtractionResult ExtractTtarchFilesForDrag        private DragExtractionResult ExtractTtarchFilesForDrag(
             ClassesStructs.TtarchClass archive,
             ClassesStructs.TtarchClass.ttarchFiles[] files,
             byte[] archiveKey,
@@ -2766,47 +3037,28 @@ namespace TTG_Tools
         {
             int seq = ++previewSeq;
 
-            if ((ttarch == null && ttarch2 == null) || filesDataGridView.SelectedRows.Count == 0)
+            if (shownFiles == null || shownFiles.Length == 0 || filesDataGridView.SelectedRows.Count == 0)
             {
-                ShowPreviewMessage((ttarch != null || ttarch2 != null) ? Loc.T("ArchiveUnpacker.previewSelectFile", "Select a file to preview it.") : "");
+                ShowPreviewMessage(openedArchives.Count > 0
+                    ? Loc.T("ArchiveUnpacker.previewSelectFile", "Select a file to preview it.")
+                    : "");
+                if (openedArchives.Count > 0)
+                    ShowArchiveInfo(openedArchives[openedArchives.Count - 1]);
                 return;
             }
 
-            object cellValue = filesDataGridView.SelectedRows[0].Cells[0].Value;
-            int number;
+            int index = filesDataGridView.SelectedRows[0].Index;
+            if (index < 0 || index >= shownFiles.Length) return;
 
-            if (cellValue == null || !int.TryParse(cellValue.ToString(), out number) || number <= 0)
-            {
-                ShowPreviewMessage(Loc.T("ArchiveUnpacker.previewSelectFile", "Select a file to preview it."));
-                return;
-            }
+            ListedArchiveFile selectedFile = shownFiles[index];
+            ArchiveEntry archive = selectedFile.Archive;
+            SyncGameSelection(archive);
+            ShowArchiveInfo(archive);
 
-            int index = number - 1;
-
-            string fileName;
-            long fileSize;
-            byte[] archKey = MainMenu.gamelist[gameListCB.SelectedIndex].key;
-            int luaVersion;
-
-            //Capture everything the background build needs on the UI thread, so a new "open"
-            //replacing the shared state mid-build can't be observed halfway through.
-            var arc1 = ttarch;
-            var arc2 = ttarch2;
-
-            if (arc1 != null)
-            {
-                if (shownTtarchFiles == null || index >= shownTtarchFiles.Length) return;
-                fileName = shownTtarchFiles[index].fileName;
-                fileSize = shownTtarchFiles[index].fileSize;
-                luaVersion = arc1.version;
-            }
-            else
-            {
-                if (shownTtarch2Files == null || index >= shownTtarch2Files.Length) return;
-                fileName = shownTtarch2Files[index].fileName;
-                fileSize = shownTtarch2Files[index].fileSize;
-                luaVersion = 7;
-            }
+            string fileName = selectedFile.FileName;
+            long fileSize = selectedFile.FileSize;
+            int luaVersion = archive.Ttarch != null ? archive.Ttarch.version : 7;
+            byte[] archKey = (byte[])archive.Key.Clone();
 
             if (fileSize > MaxPreviewFileSize)
             {
@@ -2816,24 +3068,23 @@ namespace TTG_Tools
 
             ShowPreviewMessage(Loc.T("ArchiveUnpacker.previewLoading", "Loading preview..."));
 
-            var file1 = arc1 != null ? shownTtarchFiles[index] : default(ClassesStructs.TtarchClass.ttarchFiles);
-            var file2 = arc2 != null ? shownTtarch2Files[index] : default(ClassesStructs.Ttarch2Class.Ttarch2files);
-
             PreviewBuilder.PreviewResult result = null;
 
             try
             {
                 int luaGame = -1;
                 bool tryOtherKeys = !useCustomKeyCB.Checked;
-                int selectedGame = gameListCB.SelectedIndex;
+                int selectedGame = archive.GameIndex;
 
                 result = await Task.Run(() =>
                 {
-                    byte[] bytes = ReadPreviewBytes(arc1, file1, arc2, file2, archKey);
+                    byte[] bytes = ReadPreviewBytes(archive.Ttarch, selectedFile.TtarchFile,
+                        archive.Ttarch2, selectedFile.Ttarch2File, archKey);
                     if (bytes == null) return null;
 
                     byte[] previewKey = archKey;
-                    if (tryOtherKeys && IsLuaFileName(fileName) && PreviewBuilder.IsEncryptedLua(bytes) && !LuaDecryptsWith(bytes, archKey, luaVersion))
+                    if (tryOtherKeys && IsLuaFileName(fileName) && PreviewBuilder.IsEncryptedLua(bytes)
+                        && !LuaDecryptsWith(bytes, archKey, luaVersion))
                     {
                         luaGame = FindLuaGameIndex(bytes, luaVersion, selectedGame);
                         if (luaGame >= 0) previewKey = MainMenu.gamelist[luaGame].key;
@@ -2842,7 +3093,12 @@ namespace TTG_Tools
                     return PreviewBuilder.Build(fileName, bytes, previewKey, luaVersion, () => seq != previewSeq);
                 });
 
-                if (luaGame >= 0 && luaGame != gameListCB.SelectedIndex && seq == previewSeq) gameListCB.SelectedIndex = luaGame;
+                if (luaGame >= 0 && luaGame != archive.GameIndex && seq == previewSeq)
+                {
+                    archive.GameIndex = luaGame;
+                    archive.Key = (byte[])MainMenu.gamelist[luaGame].key.Clone();
+                    SyncGameSelection(archive);
+                }
             }
             catch
             {
@@ -2852,14 +3108,15 @@ namespace TTG_Tools
             if (seq != previewSeq)
             {
                 if (result != null && result.Image != null) result.Image.Dispose();
-                if (result != null && result.Pages != null) foreach (var page in result.Pages) if (page != result.Image) page.Dispose();
+                if (result != null && result.Pages != null)
+                    foreach (var page in result.Pages) if (page != result.Image) page.Dispose();
                 return;
             }
 
             ShowPreviewResult(result, fileName, fileSize);
         }
 
-        private static byte[] ReadPreviewBytes(ClassesStructs.TtarchClass arc1, ClassesStructs.TtarchClass.ttarchFiles file1,
+        private static byte[] ReadPreviewBytes        private static byte[] ReadPreviewBytes(ClassesStructs.TtarchClass arc1, ClassesStructs.TtarchClass.ttarchFiles file1,
             ClassesStructs.Ttarch2Class arc2, ClassesStructs.Ttarch2Class.Ttarch2files file2, byte[] archKey)
         {
             if (arc1 != null)
@@ -2884,15 +3141,12 @@ namespace TTG_Tools
         internal Dictionary<string, KeyValuePair<int, byte[]>> SampleFormatsForTest()
         {
             var result = new Dictionary<string, KeyValuePair<int, byte[]>>(StringComparer.OrdinalIgnoreCase);
-            if ((ttarch == null || shownTtarchFiles == null) && (ttarch2 == null || shownTtarch2Files == null)) return result;
+            if (shownFiles == null) return result;
 
-            byte[] archKey = MainMenu.gamelist[gameListCB.SelectedIndex].key;
-            int count = ttarch != null ? shownTtarchFiles.Length : shownTtarch2Files.Length;
-
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < shownFiles.Length; i++)
             {
-                string name = ttarch != null ? shownTtarchFiles[i].fileName : shownTtarch2Files[i].fileName;
-                string ext = Methods.GetExtension(name).ToLower();
+                ListedArchiveFile item = shownFiles[i];
+                string ext = Methods.GetExtension(item.FileName).ToLowerInvariant();
                 KeyValuePair<int, byte[]> entry;
 
                 if (result.TryGetValue(ext, out entry))
@@ -2904,8 +3158,8 @@ namespace TTG_Tools
                 byte[] bytes = null;
                 try
                 {
-                    bytes = ReadPreviewBytes(ttarch, ttarch != null ? shownTtarchFiles[i] : default(ClassesStructs.TtarchClass.ttarchFiles),
-                        ttarch2, ttarch2 != null ? shownTtarch2Files[i] : default(ClassesStructs.Ttarch2Class.Ttarch2files), archKey);
+                    bytes = ReadPreviewBytes(item.Archive.Ttarch, item.TtarchFile,
+                        item.Archive.Ttarch2, item.Ttarch2File, item.Archive.Key);
                 }
                 catch { }
 
@@ -2918,40 +3172,44 @@ namespace TTG_Tools
         internal void BuildAllPreviewsForTest(string extFilter, Action<string, byte[], PreviewBuilder.PreviewResult> onResult, int limit = 0)
         {
             int done = 0;
+            if (shownFiles == null) return;
 
-            if ((ttarch == null || shownTtarchFiles == null) && (ttarch2 == null || shownTtarch2Files == null)) return; //archive did not open
-
-            byte[] archKey = MainMenu.gamelist[gameListCB.SelectedIndex].key;
-            int count = ttarch != null ? shownTtarchFiles.Length : shownTtarch2Files.Length;
-
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < shownFiles.Length; i++)
             {
-                string name = ttarch != null ? shownTtarchFiles[i].fileName : shownTtarch2Files[i].fileName;
+                ListedArchiveFile item = shownFiles[i];
+                string name = item.FileName;
                 if (extFilter != null && !name.EndsWith(extFilter, StringComparison.OrdinalIgnoreCase)) continue;
-                if (limit > 0 && done++ >= limit) break;
+                if (limit > 0 && done >= limit) break;
+                done++;
 
                 PreviewBuilder.PreviewResult res;
                 byte[] bytes = null;
+                byte[] archiveKey = item.Archive.Key;
+                int luaVersion = item.Archive.Ttarch != null ? item.Archive.Ttarch.version : 7;
 
-                //Names the culprit if a native decoder crash kills the sweep.
-                File.WriteAllText(Path.Combine(Path.GetTempPath(), "ttg_preview_current.txt"), name);
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "ttg_preview_current.txt"),
+                    Path.GetFileName(item.Archive.Path) + " :: " + name);
 
                 try
                 {
-                    bytes = ReadPreviewBytes(ttarch, ttarch != null ? shownTtarchFiles[i] : default(ClassesStructs.TtarchClass.ttarchFiles),
-                        ttarch2, ttarch2 != null ? shownTtarch2Files[i] : default(ClassesStructs.Ttarch2Class.Ttarch2files), archKey);
-                    res = bytes == null ? null : PreviewBuilder.Build(name, bytes, archKey, ttarch != null ? ttarch.version : 7);
+                    bytes = ReadPreviewBytes(item.Archive.Ttarch, item.TtarchFile,
+                        item.Archive.Ttarch2, item.Ttarch2File, archiveKey);
+                    res = bytes == null ? null : PreviewBuilder.Build(name, bytes, archiveKey, luaVersion);
                 }
                 catch (Exception ex)
                 {
-                    res = new PreviewBuilder.PreviewResult { Kind = PreviewBuilder.PreviewKind.None, Info = "EXCEPTION " + ex.Message };
+                    res = new PreviewBuilder.PreviewResult
+                    {
+                        Kind = PreviewBuilder.PreviewKind.None,
+                        Info = "EXCEPTION " + ex.Message
+                    };
                 }
 
                 onResult(name, bytes, res);
             }
         }
 
-        private void ShowPreviewMessage(string message)
+        private void ShowPreviewMessage(string message)        private void ShowPreviewMessage(string message)
         {
             SwapPreviewImage(null, null);
             HideAudioPlayer();
@@ -3026,21 +3284,16 @@ namespace TTG_Tools
 
         private int[] GetSelectedFileIndexes()
         {
-            var indexes = new List<int>();
-
-            foreach (DataGridViewRow row in filesDataGridView.SelectedRows)
-            {
-                object cellValue = row.Cells[0].Value;
-                int number;
-
-                if (cellValue != null && int.TryParse(cellValue.ToString(), out number) && number > 0)
-                    indexes.Add(number - 1);
-            }
-
-            return indexes.Distinct().OrderBy(i => i).ToArray();
+            return filesDataGridView.SelectedRows
+                .Cast<DataGridViewRow>()
+                .Where(row => row.Index >= 0 && shownFiles != null && row.Index < shownFiles.Length)
+                .Select(row => row.Index)
+                .Distinct()
+                .OrderBy(index => index)
+                .ToArray();
         }
 
-        private void RestoreSelectedFileIndexes(int[] indexes)
+        private void RestoreSelectedFileIndexes        private void RestoreSelectedFileIndexes(int[] indexes)
         {
             if (indexes == null || indexes.Length == 0) return;
 
