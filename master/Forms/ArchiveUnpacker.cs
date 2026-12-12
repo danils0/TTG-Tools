@@ -941,7 +941,7 @@ namespace TTG_Tools
                 ShowPreviewMessage("");
         }
 
-        private void exitToolStripMenuItem_Click        private void exitToolStripMenuItem_Click(object sender, EventArgs e)
+        private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Close();
         }
@@ -2009,7 +2009,7 @@ namespace TTG_Tools
 
         private void updateFileGridSortGlyph()
         {
-            if (filesDataGridView.Columns.Count < 5) return;
+            if (filesDataGridView.Columns.Count < 6) return;
 
             foreach (DataGridViewColumn col in filesDataGridView.Columns)
             {
@@ -2490,6 +2490,50 @@ namespace TTG_Tools
             }
         }
 
+        private static string NormalizeArchiveEntryName(string fileName)
+        {
+            return (fileName ?? "").Replace('/', Path.DirectorySeparatorChar)
+                .Replace('\\', Path.DirectorySeparatorChar)
+                .TrimStart(Path.DirectorySeparatorChar);
+        }
+
+        private static string GetArchiveOutputFolderName(ArchiveEntry archive)
+        {
+            string name = Path.GetFileNameWithoutExtension(archive.Path);
+            if (string.IsNullOrWhiteSpace(name)) name = "Archive";
+
+            foreach (char invalid in Path.GetInvalidFileNameChars())
+                name = name.Replace(invalid, '_');
+
+            uint hash = 2166136261;
+            foreach (char c in archive.Path.ToUpperInvariant())
+                hash = unchecked((hash ^ c) * 16777619);
+
+            return "_from_" + name + "_" + hash.ToString("X8");
+        }
+
+        private static string AddSuffixToArchiveEntryName(string fileName, int suffix)
+        {
+            string directory = Path.GetDirectoryName(fileName);
+            string baseName = Path.GetFileNameWithoutExtension(fileName);
+            string extension = Path.GetExtension(fileName);
+            string renamed = baseName + " (" + suffix + ")" + extension;
+            return string.IsNullOrEmpty(directory) ? renamed : Path.Combine(directory, renamed);
+        }
+
+        private static string GetSafeExtractionPath(string folderPath, string relativeName)
+        {
+            string root = Path.GetFullPath(folderPath).TrimEnd(
+                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string relative = NormalizeArchiveEntryName(relativeName);
+            string outputPath = Path.GetFullPath(Path.Combine(root, relative));
+
+            if (!outputPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Archive entry points outside the extraction folder.");
+
+            return outputPath;
+        }
+
         private void UnpackListedFiles(string folderPath, ListedArchiveFile[] files, int[] indexes, bool decryptLua)
         {
             List<string> failedFiles = new List<string>();
@@ -2499,6 +2543,8 @@ namespace TTG_Tools
             SetMaximum(count);
 
             var readers = new Dictionary<ArchiveEntry, BinaryReader>();
+            var outputNameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var perArchiveNameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 for (int i = 0; i < count; i++)
@@ -2513,13 +2559,24 @@ namespace TTG_Tools
                     try
                     {
                         BinaryReader br;
-                        if (!readers.TryGetValue(archive, out br))
+                        bool needsReader = !readers.TryGetValue(archive, out br);
+                        if (!needsReader)
                         {
+                            try { needsReader = !br.BaseStream.CanRead; }
+                            catch { needsReader = true; }
+                        }
+
+                        if (needsReader)
+                        {
+                            if (br != null) br.Dispose();
+
                             string archivePath = archive.Ttarch != null
                                 ? archive.Ttarch.filePath
                                 : archive.Ttarch2.fileName;
                             br = new BinaryReader(OpenArchiveReadStream(archivePath));
-                            readers.Add(archive, br);
+
+                            if (readers.ContainsKey(archive)) readers[archive] = br;
+                            else readers.Add(archive, br);
                         }
 
                         byte[] bytes;
@@ -2555,7 +2612,29 @@ namespace TTG_Tools
                             continue;
                         }
 
-                        string outPath = Path.Combine(folderPath, fileName);
+                        string relativeOutputName = NormalizeArchiveEntryName(fileName);
+                        string collisionKey = relativeOutputName;
+                        int totalNameCount;
+                        if (outputNameCounts.TryGetValue(collisionKey, out totalNameCount))
+                        {
+                            string archiveFolder = GetArchiveOutputFolderName(archive);
+                            string archiveCollisionKey = archive.Path.ToUpperInvariant() + "\0" + collisionKey;
+                            int sameArchiveCount;
+                            perArchiveNameCounts.TryGetValue(archiveCollisionKey, out sameArchiveCount);
+
+                            relativeOutputName = Path.Combine(archiveFolder, relativeOutputName);
+                            if (sameArchiveCount > 0)
+                                relativeOutputName = AddSuffixToArchiveEntryName(relativeOutputName, sameArchiveCount + 1);
+
+                            perArchiveNameCounts[archiveCollisionKey] = sameArchiveCount + 1;
+                            outputNameCounts[collisionKey] = totalNameCount + 1;
+                        }
+                        else
+                        {
+                            outputNameCounts[collisionKey] = 1;
+                        }
+
+                        string outPath = GetSafeExtractionPath(folderPath, relativeOutputName);
                         string outDir = Path.GetDirectoryName(outPath);
                         if (!string.IsNullOrEmpty(outDir) && !Directory.Exists(ToLongPath(outDir)))
                             Directory.CreateDirectory(ToLongPath(outDir));
@@ -2723,7 +2802,7 @@ namespace TTG_Tools
             e.Effect = DragDropEffects.None;
         }
 
-        //Only the form itself was a drop target.        //Only the form itself was a drop target. OLE hands a drop on a plain child window to the
+        //Only the form itself was a drop target. OLE hands a drop on a plain child window to the
         //nearest registered ancestor (the form), but the RichTextBox text preview registers its
         //own OLE target and swallowed a .ttarch dropped on it, so "sometimes it doesn't open".
         //Route its drops to the same handlers. Other children must NOT get AllowDrop: registering
@@ -2890,7 +2969,7 @@ namespace TTG_Tools
             }
         }
 
-        private DragExtractionResult ExtractTtarchFilesForDrag        private DragExtractionResult ExtractTtarchFilesForDrag(
+        private DragExtractionResult ExtractTtarchFilesForDrag(
             ClassesStructs.TtarchClass archive,
             ClassesStructs.TtarchClass.ttarchFiles[] files,
             byte[] archiveKey,
