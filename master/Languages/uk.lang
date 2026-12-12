@@ -34,6 +34,40 @@ MainMenu.archivePackerBtn = Пакувальник архівів
 MainMenu.arcUnpackerBtn = Розпакувальник архівів
 MainMenu.modCreatorBtn = Створення модів
 MainMenu.luaEditorBtn = Редактор Lua
+MainMenu.twduaQuickInstallBtn = Швидке встановлення TWDUA
+
+# ===== Швидке встановлення TWDUA =====
+TwduaQuickInstaller.$this = Швидке встановлення TWDUA
+TwduaQuickInstaller.description = Виберіть TSV і відповідний архів TWDUA. Назва TSV (без розширення) має збігатися з назвою ресурсу LANDb усередині архіву. Перед встановленням закрийте гру; поруч з архівом буде створено резервну копію.
+TwduaQuickInstaller.tsvLabel = Файл перекладу TSV:
+TwduaQuickInstaller.archiveLabel = Архів TWDUA:
+TwduaQuickInstaller.browse = Огляд...
+TwduaQuickInstaller.install = Встановити TSV
+TwduaQuickInstaller.waiting = Виберіть TSV і архів TWDUA.
+TwduaQuickInstaller.confirmTitle = Підтвердження оновлення TWDUA
+TwduaQuickInstaller.confirmText = Переконайтеся, що гра закрита.\r\nБуде замінено лише вибраний архів TWDUA. Відповідний дескриптор Lua та оригінальні архіви гри залишаться без змін.\r\nПоруч з архівом буде збережено резервну копію.\r\nПродовжити?
+TwduaQuickInstaller.successTitle = Переклад встановлено
+TwduaQuickInstaller.successText = TSV встановлено в архів TWDUA: {0}.\r\nРезервна копія: {1}
+TwduaQuickInstaller.errorTitle = Не вдалося швидко встановити TWDUA
+TwduaQuickInstaller.invalidArchive = Виберіть наявний файл із назвою WDC_pc_TWDUA_<layout>.ttarch2.
+TwduaQuickInstaller.missingDescriptor = Не знайдено відповідний дескриптор TWDUA: {0}
+TwduaQuickInstaller.noLandb = У вибраному архіві немає ресурсу LANDb з назвою {0}. Назва TSV має збігатися з назвою файлу ресурсу без розширення.
+TwduaQuickInstaller.multipleLandb = В архіві знайдено кілька ресурсів LANDb з такою назвою. Архів не змінено.
+TwduaQuickInstaller.invalidTsv = TSV має містити рядки з 3 або 4 стовпцями, розділеними табуляцією, та числовий ID у першому стовпці. Помилковий рядок: {0}
+TwduaQuickInstaller.emptyTsv = Файл TSV не містить рядків із даними.
+TwduaQuickInstaller.noGameKey = У списку ігор TTG Tools немає ключа шифрування TTDS.
+TwduaQuickInstaller.noImport = TTG Tools не вдалося імпортувати цей TSV у відповідний ресурс LANDb: {0}
+TwduaQuickInstaller.noOutputLandb = Імпортований файл LANDb не було створено.
+TwduaQuickInstaller.archiveLayout = Поточний пакувальник TTG Tools може безпечно перепаковувати лише архіви з плоским списком файлів без повторюваних назв. Цей архів містить шляхи або дублікати назв, тому його не змінено.
+TwduaQuickInstaller.backupFailed = Не вдалося записати файл у вибрану теку архіву. Закрийте гру та запустіть TTG Tools із достатніми правами. Архів не замінено.
+TwduaQuickInstaller.logReading = Читання вибраного архіву TWDUA...
+TwduaQuickInstaller.logImport = Імпорт TSV у відповідний ресурс LANDb...
+TwduaQuickInstaller.logPacking = Перепакування архіву TWDUA...
+TwduaQuickInstaller.logVerify = Перевірка перепакованого архіву...
+TwduaQuickInstaller.logBackup = Створення резервної копії...
+TwduaQuickInstaller.logReplace = Заміна вибраного архіву TWDUA...
+TwduaQuickInstaller.logDone = Встановлення успішно завершено.
+
 
 # ===== About =====
 About.$this = Про програму
