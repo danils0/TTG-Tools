@@ -3024,11 +3024,21 @@ namespace TTG_Tools
             SetMinimum(0);
             SetMaximum(files.Length);
 
-            using (FileStream fs = OpenArchiveReadStream(archive.fileName))
-            using (BinaryReader br = new BinaryReader(fs))
+            string archivePath = archive.fileName;
+            BinaryReader br = new BinaryReader(OpenArchiveReadStream(archivePath));
+            try
             {
                 for (int i = 0; i < files.Length; i++)
                 {
+                    bool canRead;
+                    try { canRead = br.BaseStream.CanRead; }
+                    catch { canRead = false; }
+
+                    if (!canRead)
+                    {
+                        br.Dispose();
+                        br = new BinaryReader(OpenArchiveReadStream(archivePath));
+                    }
                     string name = files[i].fileName;
                     try
                     {
@@ -3053,6 +3063,10 @@ namespace TTG_Tools
                     Progress(i + 1);
                 }
             }
+            finally
+            {
+                br.Dispose();
+            }
 
             return result;
         }
@@ -3065,6 +3079,19 @@ namespace TTG_Tools
 
             if (!outputPath.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Archive entry points outside the extraction folder.");
+
+            if (File.Exists(outputPath))
+            {
+                int suffix = 2;
+                string candidate;
+                do
+                {
+                    candidate = AddSuffixToArchiveEntryName(outputPath, suffix++);
+                }
+                while (File.Exists(candidate));
+
+                outputPath = candidate;
+            }
 
             string directory = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(ToLongPath(directory));
