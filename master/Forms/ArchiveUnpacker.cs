@@ -1429,7 +1429,7 @@ namespace TTG_Tools
 
         private void UnpackTtarch(string folderPath, string format, string searchPattern = null, int[] indexes = null)
         {
-            var files = getFilteredTtarchFiles(format, searchPattern);
+            var files = ttarch != null && ttarch.files != null ? ttarch.files : new ClassesStructs.TtarchClass.ttarchFiles[0];
             List<string> failedFiles = new List<string>();
 
             FileStream fs = OpenArchiveReadStream(ttarch.filePath);
@@ -1768,7 +1768,7 @@ namespace TTG_Tools
 
         private void UnpackTtarch2(string folderPath, string format, string searchPattern = null, int[] indexes = null)
         {
-            var files = getFilteredTtarch2Files(format, searchPattern);
+            var files = ttarch2 != null && ttarch2.files != null ? ttarch2.files : new ClassesStructs.Ttarch2Class.Ttarch2files[0];
             List<string> failedFiles = new List<string>();
 
             int count = indexes != null ? indexes.Length : files.Length;
