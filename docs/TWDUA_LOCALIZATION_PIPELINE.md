@@ -52,6 +52,20 @@ The project should keep three source sets separate and preserve both archive and
 
 The exact folder names may be adjusted to match the real archive inventory. A manifest must retain the original archive filename, the descriptor filename, the detected layout, the source language/slot, the resource-relative path, the export format, and the string-ID mode.
 
+## Archive and descriptor naming to verify
+
+The existing WDC PC profile currently builds names in this form:
+
+- Archive: WDC_pc_<layout>_<modName>.ttarch2
+- Descriptor: _resdesc_50_<layout>_<modName>.lua
+
+The supplied Ukrainian mod uses the opposite order in its filenames:
+
+- Archive: WDC_pc_TWDUA_<layout>.ttarch2
+- Descriptor: _resdesc_50_TWDUA_<layout>.lua
+
+Do not assume the names are interchangeable merely because both begin with the expected prefixes. Before the automated build is finalized, inspect one original descriptor and confirm how the game discovers it and which archive filename it references. Then either add a TWDUA-specific naming profile or retain the current Mod Creator convention only after a real in-game test proves it works.
+
 ## Matching English, Russian, and Ukrainian text
 
 The first version should use conservative, verifiable matching:
