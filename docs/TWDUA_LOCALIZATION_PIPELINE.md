@@ -19,7 +19,7 @@ The source sets must be inventoried independently. Never infer that two files co
 ## Existing TTG Tools capabilities confirmed in the current branch
 
 - Archive Unpacker can open multiple TTARCH, TTARCH2, and OBB files in one window. The Open dialog allows multi-selection; Unpack extracts all currently visible rows.
-- Extracted files are grouped beneath a folder named with the pattern _from_<archive-name>_<path-hash> so the originating archive is retained.
+- Extracted files are grouped beneath a folder whose name starts with _from_ and includes the source archive name and a path hash, so the originating archive is retained.
 - ForThreads.DoExportEncoding searches supported resource files recursively and mirrors their relative directory structure in the export folder.
 - ForThreads.DoImportEncoding also searches recursively, but expects the translated TXT or TSV file beside the corresponding binary source file. It writes rebuilt binaries to a mirrored output directory.
 - LANDb export can produce TSV. ReadText accepts TSV rows with either three fields (id, actor, source text) or four fields (id, actor, source text, translation).
@@ -35,16 +35,16 @@ The project should keep three source sets separate and preserve both archive and
       project.json
       sources/
         en/
-          <layout>/<resource files and exported text>
+          LAYOUT/RESOURCE/
         ru/
-          <layout>/<resource files and exported text>
+          LAYOUT/RESOURCE/
         uk/
-          <layout>/<resource files and exported text>
+          LAYOUT/RESOURCE/
       translations/
         uk/
-          <layout>/<resource>.tsv
+          LAYOUT/RESOURCE.tsv
       staging/
-        <layout>/<Russian-slot binary files + four-column TSV files>
+        LAYOUT/  (Russian-slot binaries beside four-column TSV files)
       build/
         Archives/
           WDC_pc_...
